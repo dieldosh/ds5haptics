@@ -37,6 +37,7 @@ jobs:
           ./build/test_ambient
           ./build/test_voice_ai
           ./build/test_effects
+          ./build/test_ds5sep
           if [ -x ./build/test_speaker ]; then ./build/test_speaker; fi
           python3 tests/test_usbip_client.py ./build/usbip_harness
           python3 tests/test_pads.py ./build/usbip_harness
