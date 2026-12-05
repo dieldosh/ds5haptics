@@ -67,6 +67,7 @@ extern "C" {
 #include "sim_fx.h"
 #include "voice_ai.h"
 #include "effects_sep.h"
+#include "ds5sep.h"
 #include "process_capture.h"
 #include "dsx_protocol.h"
 #include "dsx_udp.h"
@@ -1217,6 +1218,52 @@ static int cmdUsbTest(const Options& opt) {
     return 0;
 }
 
+// Prueba la IA propia: ¿el cálculo en C++ da lo mismo que PyTorch? ¿cuánto usa del procesador?
+// Uso: ds5haptics ia-test [carpeta con ds5sep.bin y ds5sep_prueba.bin]
+static int cmdIaTest(const std::wstring& dirArg) {
+    const std::wstring dir = dirArg.empty() ? std::wstring(L"C:\\ds5ia\\modelos") : dirArg;
+    ds5::Ds5SepStream s;
+    if (!s.model().load(narrow(dir + L"\\ds5sep.bin"))) {
+        std::printf(tr("No se pudo cargar el modelo: %s\n", "Could not load the model: %s\n"), s.model().error().c_str());
+        return 1;
+    }
+    std::printf(tr("Modelo: %.2f M parámetros\n", "Model: %.2f M parameters\n"), double(s.model().params()) / 1e6);
+    int rc = 0;
+    FILE* f = _wfopen((dir + L"\\ds5sep_prueba.bin").c_str(), L"rb");
+    if (f) {
+        uint32_t frames = 0;
+        bool ok = std::fread(&frames, 4, 1, f) == 1 && frames > 0 && frames < 100000;
+        std::vector<float> feat(size_t(frames) * 257), ref(size_t(frames) * 771), out(771);
+        ok = ok && std::fread(feat.data(), 4, feat.size(), f) == feat.size() && std::fread(ref.data(), 4, ref.size(), f) == ref.size();
+        std::fclose(f);
+        if (ok) {
+            double mx = 0;
+            ds5::Ds5SepModel& m = s.model();
+            m.reset();
+            for (uint32_t t = 0; t < frames; ++t) {
+                m.step(&feat[size_t(t) * 257], out.data());
+                for (int k = 0; k < 771; ++k) mx = std::max(mx, double(std::fabs(out[k] - ref[size_t(t) * 771 + k])));
+            }
+            m.reset();
+            std::printf(tr("Comparado con PyTorch (%u cuadros): diferencia máxima %.6f -> %s\n", "Compared with PyTorch (%u frames): max difference %.6f -> %s\n"),
+                        frames, mx, mx < 1e-3 ? tr("IGUAL", "SAME") : tr("DISTINTO (avisale a Claude)", "DIFFERENT (tell Claude)"));
+            if (mx >= 1e-3) rc = 2;
+        } else {
+            std::printf(tr("ds5sep_prueba.bin dañado\n", "ds5sep_prueba.bin is damaged\n"));
+        }
+    } else {
+        std::printf(tr("(sin ds5sep_prueba.bin: no comparo con PyTorch)\n", "(no ds5sep_prueba.bin: not comparing with PyTorch)\n"));
+    }
+    std::vector<float> x(48000 * 10), y;
+    for (size_t i = 0; i < x.size(); ++i) x[i] = 0.2f * float(std::sin(double(i) * 0.013) + std::sin(double(i) * 0.0021));
+    const DWORD t0 = GetTickCount();
+    s.process(x.data(), x.size(), y);
+    const DWORD ms = GetTickCount() - t0;
+    std::printf(tr("Velocidad: 10 s de sonido en %lu ms -> usa el %.0f%% de un núcleo\n", "Speed: 10 s of sound in %lu ms -> uses %.0f%% of a core\n"),
+                (unsigned long)ms, ms / 100.0);
+    return rc;
+}
+
 static int cmdConfig() {
     ensureIni();
     std::wstring p = iniPath();
@@ -2261,6 +2308,10 @@ static int cmdVirtual(const Options& opt) {
     ds5::DeepFilter deepFilter;
     ds5::FrameProcessor voiceFrames, voiceOnlyFrames;
     ds5::VoiceSpectrum voiceSpec;           // dónde suenan las voces (para sacarlas de los efectos)
+    // IA propia (ds5sep.bin, entrenada para separar voz, música y efectos): si está, se usa esta
+    ds5::Ds5SepStream sepStream;
+    ds5::SepLeveler sepLevel;
+    bool sepTried = false;
     std::vector<float> aiVoiceOnly;
     ds5::VoiceLeveler voiceLevel;
     bool aiTried = false, aiRateWarned = false;
@@ -2281,6 +2332,23 @@ static int cmdVirtual(const Options& opt) {
     ds5::EffectsLeveler effLevel;
     auto aiReady = [&](unsigned rate) -> bool {
         if (!voicesAiOn || !simSpkOn) return false;
+        if (!sepTried) {
+            sepTried = true;
+            const std::wstring sp = selfDir() + L"\\ds5sep.bin";
+            if (GetFileAttributesW(sp.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                const bool ok = sepStream.model().load(narrow(sp));
+                std::lock_guard<std::mutex> lg(logMu);
+                if (ok)
+                    std::printf(tr("\nIA propia (ds5sep.bin): lista, %.2f M parámetros. Separa voz, música y efectos (~22 ms).\n",
+                                   "\nOwn AI (ds5sep.bin): ready, %.2f M parameters. Separates voice, music and effects (~22 ms).\n"),
+                                double(sepStream.model().params()) / 1e6);
+                else
+                    std::printf(tr("\nIA propia (ds5sep.bin): no se pudo cargar (%s). Sigo con DeepFilterNet.\n",
+                                   "\nOwn AI (ds5sep.bin): could not load (%s). Using DeepFilterNet.\n"), sepStream.model().error().c_str());
+                std::fflush(stdout);
+            }
+        }
+        if (sepStream.model().loaded()) return rate == 48000;
         if (!aiTried) {
             aiTried = true;
             const DWORD t0 = GetTickCount();
@@ -2370,10 +2438,17 @@ static int cmdVirtual(const Options& opt) {
             aiFull.clear();
             // Con voces: la IA y los efectos van por cuadros de 10 ms. Solo efectos (voces_ia_volumen
             // = 0): sin la IA, los efectos salen enseguida (unos 40 ms menos de demora)
-            const bool withVoices = voicesAiPct > 0 && deepFilter.loaded();
+            const bool sepMode = sepStream.model().loaded();
+            const bool withVoices = !sepMode && voicesAiPct > 0 && deepFilter.loaded();
             LARGE_INTEGER t0, t1;
             QueryPerformanceCounter(&t0);
-            if (withVoices) {
+            if (sepMode) {
+                // IA propia: voz y efectos sin música, de una sola vez
+                sepStream.setMix(float(voicesAiPct.load()) / 100.0f, float(effectsAiPct.load()) / 100.0f);
+                sepStream.process(aiMono.data(), n, aiEff);
+                aiFull.assign(aiMono.begin(), aiMono.end());
+                aiOut.assign(n, 0.0f);
+            } else if (withVoices) {
                 effSep.setVoice(nullptr);
                 voiceFrames.process(aiMono.data(), n, aiOut);
             } else {
@@ -2400,11 +2475,13 @@ static int cmdVirtual(const Options& opt) {
             if (!aiOut.empty()) {
                 voiceLevel.setGain(profSpeakerGain * float(voicesAiPct.load()) / 100.0f);
                 effLevel.setGain(profSpeakerGain * float(effectsAiPct.load()) / 100.0f);
-                const bool fx = effectsAiPct > 0 && aiEff.size() == aiOut.size() && aiFull.size() == aiOut.size();
+                sepLevel.setGain(profSpeakerGain);
+                const bool fx = (sepMode || effectsAiPct > 0) && aiEff.size() == aiOut.size() && aiFull.size() == aiOut.size();
                 simSpk.resize(aiOut.size() * 2);
                 for (size_t i = 0; i < aiOut.size(); ++i) {
                     float v = withVoices ? voiceLevel.run(aiOut[i]) : 0.0f;
-                    if (fx) v = std::tanh(v + effLevel.run(aiFull[i], aiEff[i]));
+                    if (sepMode) v = sepLevel.run(aiFull[i], aiEff[i]);
+                    else if (fx) v = std::tanh(v + effLevel.run(aiFull[i], aiEff[i]));
                     simSpk[2 * i] = simSpk[2 * i + 1] = v;
                 }
                 // Cola del parlante lo más corta posible: arranca con 2 bloques (~21 ms) y se
@@ -2962,6 +3039,7 @@ int wmain(int argc, wchar_t** wargv) {
     if (cmd == "version" || cmd == "--version") { std::printf("ds5haptics %s\n", DS5_VERSION); return 0; }
     if (cmd == "battery" || cmd == "bateria") return cmdBattery(opt);
     if (cmd == "usb-test" || cmd == "prueba-cable") return cmdUsbTest(opt);
+    if (cmd == "ia-test" || cmd == "prueba-ia") return cmdIaTest(pos.size() > 1 ? widen(pos[1]) : std::wstring());
 
     std::vector<int8_t> pcm;
     if (cmd == "test") {
