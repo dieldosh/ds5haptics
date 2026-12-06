@@ -188,8 +188,13 @@ int main() {
         std::normal_distribution<float> nd(0.0f, 0.2f);
         float lp = 0;
         for (size_t i = 0; i < n; ++i) { lp += 0.15f * (nd(g) - lp); x[i] = lp; }
-        s.process(x.data(), n, y);
-        CHECK(y.size() == n, "sale lo mismo que entra (%zu)", y.size());
+        std::vector<float> hap;
+        s.process(x.data(), n, y, &hap);
+        CHECK(y.size() == n && hap.size() == n, "sale lo mismo que entra (%zu, %zu)", y.size(), hap.size());
+        double eh = 0, ex0 = 0;
+        for (size_t i = 24000; i < 44000; ++i) eh += double(hap[i]) * hap[i], ex0 += double(x[i]) * x[i];
+        if (bias > 0) CHECK(std::sqrt(eh / ex0) > 0.9, "vibración: con efectos 1 pasa (%.3f)", std::sqrt(eh / ex0));
+        else CHECK(std::sqrt(eh / ex0) < 0.001, "vibración: con efectos 0 no pasa (%.5f)", std::sqrt(eh / ex0));
         // Mejor demora y ganancia
         size_t bestLag = 0;
         double best = -1, ey = 0, ex = 0;

@@ -83,7 +83,8 @@ struct ProfileSet {
     bool dsxMods = true;        // experimental: recibir los mods hechos para DSX (UDP 6969)
     bool voicesAi = false;      // experimental: el parlante saca solo las voces, separadas con IA
     int voicesAiDb = 100;       // cuánto (dB) baja la IA lo que no es voz (100 = todo)
-    int voicesAiPct = 100;      // con voces_ia: volumen de las voces (0 = solo efectos, menos demora)
+    int voicesAiPct = 100;
+    bool hapticsNoMusic = true; // con la IA propia (ds5sep.bin): la vibración sale solo de los efectos      // con voces_ia: volumen de las voces (0 = solo efectos, menos demora)
     int effectsAiPct = 60;      // con voces_ia: volumen de los golpes/efectos (0 = solo voces)
     // Háptica simulada con paquetes 0x32 (solo háptica). Probado: si antes el mando recibió
     // paquetes 0x36 (con audio, por ejemplo un aviso hablado), deja de hacer caso a los 0x32
@@ -232,6 +233,8 @@ struct ProfileSet {
                 if (inGeneral) ps.micButtonStats = parseBool(val);
             } else if (key == "voces_ia" || key == "ai_voices") {
                 if (inGeneral) ps.voicesAi = parseBool(val);
+            } else if (key == "haptica_sin_musica" || key == "haptics_no_music") {
+                if (inGeneral) ps.hapticsNoMusic = parseBool(val);
             } else if (key == "voces_ia_volumen" || key == "ai_voices_volume") {
                 if (inGeneral) ps.voicesAiPct = std::clamp(std::atoi(val.c_str()), 0, 200);
             } else if (key == "efectos_ia" || key == "ai_effects") {
@@ -338,6 +341,8 @@ static const char* const kDefaultIniEs =
     "#        voces mas naturales, pasa algo de fondo).\r\n"
     "# efectos_ia = 0 a 200: con voces_ia, volumen (%) de los efectos (pisadas, golpes, disparos)\r\n"
     "#        que suenan junto a las voces, sin la musica sostenida (0 = solo voces).\r\n"
+    "# haptica_sin_musica = si/no: con la IA propia (ds5sep.bin), la vibracion sale solo de los\r\n"
+    "#        efectos (pisadas, golpes, disparos), sin el ritmo de la musica ni las voces.\r\n"
     "# voces_ia_volumen = 0 a 200: con voces_ia, volumen (%) de las voces (0 = solo efectos:\r\n"
     "#        la IA solo borra las voces de los efectos, sin atrasarlos: llegan ~40 ms antes).\r\n"
     "# modo_automatico = xbox / ps4: a que modo pasan esos juegos (ps4 = iconos de PlayStation\r\n"
@@ -431,6 +436,8 @@ static const char* const kDefaultIniEn =
     "#        30-40 = more natural voices, some background gets through).\r\n"
     "# ai_effects = 0 to 200: with ai_voices, volume (%) of the effects (footsteps, hits, shots)\r\n"
     "#        played along with the voices, without sustained music (0 = voices only).\r\n"
+    "# haptics_no_music = yes/no: with the own AI (ds5sep.bin), vibration comes only from the\r\n"
+    "#        effects (footsteps, hits, shots), without the music beat or the voices.\r\n"
     "# ai_voices_volume = 0 to 200: with ai_voices, volume (%) of the voices (0 = effects only:\r\n"
     "#        the AI only removes voices from the effects, without delaying them: ~40 ms earlier).\r\n"
     "# auto_mode = xbox / ps4: which mode those games switch to (ps4 = PlayStation icons in\r\n"

@@ -1575,7 +1575,8 @@ static int cmdVirtual(const Options& opt) {
     std::atomic<bool> simActive{false}, simHapOn{true}, simSpkOn{false}, simVoices{false};
     std::atomic<bool> voicesAiOn{false};      // voces_ia (experimental)
     std::atomic<int> voicesAiDb{100};
-    std::atomic<int> voicesAiPct{100};        // voces_ia_volumen: 0 = solo efectos (sin la IA de voces)
+    std::atomic<int> voicesAiPct{100};
+    std::atomic<bool> hapNoMusic{true};       // haptica_sin_musica: con la IA propia, vibrar solo con los efectos        // voces_ia_volumen: 0 = solo efectos (sin la IA de voces)
     std::atomic<int> effectsAiPct{60};        // efectos_ia: volumen de los golpes junto a las voces (0 = no)
     std::atomic<bool> aiFeeding{false};       // la IA está mandando sonido al parlante
     std::atomic<unsigned> aiShort{0};         // veces que al parlante le faltó sonido de la IA
@@ -2280,6 +2281,7 @@ static int cmdVirtual(const Options& opt) {
         voicesAiDb = profiles.voicesAiDb;
         effectsAiPct = profiles.effectsAiPct;
         voicesAiPct = profiles.voicesAiPct;
+        hapNoMusic = profiles.hapticsNoMusic;
         fastSim = profiles.fastHaptics;
         voiceOn = profiles.voice;
         voiceVolume = profiles.voiceVolume;
@@ -2312,6 +2314,7 @@ static int cmdVirtual(const Options& opt) {
     ds5::Ds5SepStream sepStream;
     ds5::SepLeveler sepLevel;
     bool sepTried = false;
+    std::vector<float> aiHap, hapStereo;
     std::vector<float> aiVoiceOnly;
     ds5::VoiceLeveler voiceLevel;
     bool aiTried = false, aiRateWarned = false;
@@ -2418,7 +2421,34 @@ static int cmdVirtual(const Options& opt) {
         c.speakerVoices = simVoices;
         simFx.configure(c);
         simSpk.clear();
+#ifdef DS5_WITH_OPUS
+        // IA propia: se separa antes, así la vibración puede salir solo de los efectos (sin música)
+        const float* hapSrc = f;
+        bool sepDone = false;
+        double sepMs = 0;
+        if (ai && sepStream.model().loaded()) {
+            aiMono.resize(n);
+            for (size_t i = 0; i < n; ++i) aiMono[i] = 0.5f * (f[2 * i] + f[2 * i + 1]);
+            const bool hapClean = hapNoMusic && simHapOn;
+            LARGE_INTEGER s0, s1;
+            QueryPerformanceCounter(&s0);
+            sepStream.setMix(float(voicesAiPct.load()) / 100.0f, float(effectsAiPct.load()) / 100.0f);
+            aiEff.clear();
+            aiHap.clear();
+            sepStream.process(aiMono.data(), n, aiEff, hapClean ? &aiHap : nullptr);
+            QueryPerformanceCounter(&s1);
+            sepMs = double(s1.QuadPart - s0.QuadPart) * 1000.0 / double(aiFq.QuadPart);
+            sepDone = true;
+            if (hapClean && aiHap.size() == n) {
+                hapStereo.resize(n * 2);
+                for (size_t i = 0; i < n; ++i) hapStereo[2 * i] = hapStereo[2 * i + 1] = aiHap[i];
+                hapSrc = hapStereo.data();
+            }
+        }
+        simFx.process(hapSrc, n, rate, simHap, simSpk);
+#else
         simFx.process(f, n, rate, simHap, simSpk);
+#endif
 #ifdef DS5_WITH_OPUS
         if (wired && rate == 48000) hapFifo48.push(simHap.data(), n, 3, 1);   // por cable: directo al mando
         else
@@ -2431,10 +2461,12 @@ static int cmdVirtual(const Options& opt) {
         aiFeeding = ai;
         if (ai) {
             // Estéreo -> mono -> DeepFilterNet (solo quedan las voces) -> banda y volumen de voz -> estéreo
-            aiMono.resize(n);
-            for (size_t i = 0; i < n; ++i) aiMono[i] = 0.5f * (f[2 * i] + f[2 * i + 1]);
+            if (!sepDone) {
+                aiMono.resize(n);
+                for (size_t i = 0; i < n; ++i) aiMono[i] = 0.5f * (f[2 * i] + f[2 * i + 1]);
+                aiEff.clear();
+            }
             aiOut.clear();
-            aiEff.clear();
             aiFull.clear();
             // Con voces: la IA y los efectos van por cuadros de 10 ms. Solo efectos (voces_ia_volumen
             // = 0): sin la IA, los efectos salen enseguida (unos 40 ms menos de demora)
@@ -2443,9 +2475,7 @@ static int cmdVirtual(const Options& opt) {
             LARGE_INTEGER t0, t1;
             QueryPerformanceCounter(&t0);
             if (sepMode) {
-                // IA propia: voz y efectos sin música, de una sola vez
-                sepStream.setMix(float(voicesAiPct.load()) / 100.0f, float(effectsAiPct.load()) / 100.0f);
-                sepStream.process(aiMono.data(), n, aiEff);
+                // IA propia: voz y efectos sin música (ya separados arriba, junto con la vibración)
                 aiFull.assign(aiMono.begin(), aiMono.end());
                 aiOut.assign(n, 0.0f);
             } else if (withVoices) {
@@ -2468,7 +2498,7 @@ static int cmdVirtual(const Options& opt) {
                 aiOut.assign(n, 0.0f);
             }
             QueryPerformanceCounter(&t1);
-            const double ms = double(t1.QuadPart - t0.QuadPart) * 1000.0 / double(aiFq.QuadPart);
+            const double ms = double(t1.QuadPart - t0.QuadPart) * 1000.0 / double(aiFq.QuadPart) + sepMs;
             aiMsSum += ms;
             aiAudioMs += double(n) / 48.0;
             if (!aiOut.empty()) aiMsMax = std::max(aiMsMax, ms * 480.0 / double(aiOut.size()));
