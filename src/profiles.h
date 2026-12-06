@@ -86,6 +86,7 @@ struct ProfileSet {
     int voicesAiPct = 100;
     bool hapticsNoMusic = true; // con la IA propia (ds5sep.bin): la vibración sale solo de los efectos      // con voces_ia: volumen de las voces (0 = solo efectos, menos demora)
     int effectsAiPct = 60;      // con voces_ia: volumen de los golpes/efectos (0 = solo voces)
+    int effectsAiFromHz = 0;    // con la IA propia: efectos por el parlante solo desde estos Hz (0 = todos)
     // Háptica simulada con paquetes 0x32 (solo háptica). Probado: si antes el mando recibió
     // paquetes 0x36 (con audio, por ejemplo un aviso hablado), deja de hacer caso a los 0x32
     // a los pocos segundos. Por eso queda apagado: experimental.
@@ -237,6 +238,8 @@ struct ProfileSet {
                 if (inGeneral) ps.hapticsNoMusic = parseBool(val);
             } else if (key == "voces_ia_volumen" || key == "ai_voices_volume") {
                 if (inGeneral) ps.voicesAiPct = std::clamp(std::atoi(val.c_str()), 0, 200);
+            } else if (key == "efectos_ia_desde" || key == "ai_effects_from") {
+                if (inGeneral) ps.effectsAiFromHz = std::clamp(std::atoi(val.c_str()), 0, 8000);
             } else if (key == "efectos_ia" || key == "ai_effects") {
                 if (inGeneral) ps.effectsAiPct = std::clamp(std::atoi(val.c_str()), 0, 200);
             } else if (key == "voces_ia_db" || key == "ai_voices_db") {
@@ -341,6 +344,8 @@ static const char* const kDefaultIniEs =
     "#        voces mas naturales, pasa algo de fondo).\r\n"
     "# efectos_ia = 0 a 200: con voces_ia, volumen (%) de los efectos (pisadas, golpes, disparos)\r\n"
     "#        que suenan junto a las voces, sin la musica sostenida (0 = solo voces).\r\n"
+    "# efectos_ia_desde = 0 a 8000: con la IA propia, por el parlante salen solo los efectos\r\n"
+    "#        agudos, desde estos Hz (ej. 1500); los graves quedan para la vibracion. 0 = todos.\r\n"
     "# haptica_sin_musica = si/no: con la IA propia (ds5sep.bin), la vibracion sale solo de los\r\n"
     "#        efectos (pisadas, golpes, disparos), sin el ritmo de la musica ni las voces.\r\n"
     "# voces_ia_volumen = 0 a 200: con voces_ia, volumen (%) de las voces (0 = solo efectos:\r\n"
@@ -380,6 +385,7 @@ static const char* const kDefaultIniEs =
     "voces_ia = no\r\n"
     "voces_ia_db = 100\r\n"
     "efectos_ia = 60\r\n"
+    "efectos_ia_desde = 0\r\n"
     "voces_ia_volumen = 100\r\n"
     "idioma = auto\r\n"
     "\r\n"
@@ -436,6 +442,8 @@ static const char* const kDefaultIniEn =
     "#        30-40 = more natural voices, some background gets through).\r\n"
     "# ai_effects = 0 to 200: with ai_voices, volume (%) of the effects (footsteps, hits, shots)\r\n"
     "#        played along with the voices, without sustained music (0 = voices only).\r\n"
+    "# ai_effects_from = 0 to 8000: with the own AI, the speaker plays only the high-pitched\r\n"
+    "#        effects, from this many Hz up (e.g. 1500); the lows stay in the vibration. 0 = all.\r\n"
     "# haptics_no_music = yes/no: with the own AI (ds5sep.bin), vibration comes only from the\r\n"
     "#        effects (footsteps, hits, shots), without the music beat or the voices.\r\n"
     "# ai_voices_volume = 0 to 200: with ai_voices, volume (%) of the voices (0 = effects only:\r\n"
@@ -475,6 +483,7 @@ static const char* const kDefaultIniEn =
     "ai_voices = no\r\n"
     "ai_voices_db = 100\r\n"
     "ai_effects = 60\r\n"
+    "ai_effects_from = 0\r\n"
     "ai_voices_volume = 100\r\n"
     "language = auto\r\n"
     "\r\n"
@@ -614,6 +623,15 @@ static const char* const kIniUpgradeBlock9 =
     "#        los efectos (pisadas, golpes, disparos): la IA solo borra las voces, sin atrasarlos.\r\n"
     "[general]\r\n"
     "voces_ia_volumen = 100\r\n";
+
+// Décima actualización (experimental): efectos por el parlante solo desde cierta frecuencia
+static const char* const kIniUpgradeBlock10 =
+    "\r\n"
+    "# efectos_ia_desde = 0 a 8000: con la IA propia (ds5sep.bin), por el parlante salen solo los\r\n"
+    "#        efectos agudos, desde estos Hz (ej. 1500); los graves quedan para la vibracion.\r\n"
+    "#        0 = todos los efectos.\r\n"
+    "[general]\r\n"
+    "efectos_ia_desde = 0\r\n";
 
 // Modo elegido agitando el mando: se anota en el perfil del juego. 'section' es el nombre
 // del perfil que ya coincide con el juego (si hay) o el del .exe; la sección repetida se

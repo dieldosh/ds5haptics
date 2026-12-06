@@ -965,7 +965,8 @@ static void ensureIni() {
         const bool need7 = low.find("voces_ia") == std::string::npos && low.find("ai_voices") == std::string::npos;
         const bool need8 = !need7 && low.find("efectos_ia") == std::string::npos && low.find("ai_effects") == std::string::npos;
         const bool need9 = !need7 && !need8 && low.find("voces_ia_volumen") == std::string::npos && low.find("ai_voices_volume") == std::string::npos;
-        if (!need1 && !need2 && !need3 && !need4 && !need5 && !need6 && !need7 && !need8 && !need9) return;
+        const bool need10 = !need7 && low.find("efectos_ia_desde") == std::string::npos && low.find("ai_effects_from") == std::string::npos;
+        if (!need1 && !need2 && !need3 && !need4 && !need5 && !need6 && !need7 && !need8 && !need9 && !need10) return;
         if (FILE* a = _wfopen(p.c_str(), L"ab")) {
             if (need1) std::fputs(ds5::kIniUpgradeBlock, a);
             if (need2) std::fputs(ds5::kIniUpgradeBlock2, a);
@@ -976,6 +977,7 @@ static void ensureIni() {
             if (need7) std::fputs(ds5::kIniUpgradeBlock7, a);
             if (need8) std::fputs(ds5::kIniUpgradeBlock8, a);
             if (need9) std::fputs(ds5::kIniUpgradeBlock9, a);
+            if (need10) std::fputs(ds5::kIniUpgradeBlock10, a);
             std::fclose(a);
         }
         return;
@@ -1577,6 +1579,7 @@ static int cmdVirtual(const Options& opt) {
     std::atomic<int> voicesAiDb{100};
     std::atomic<int> voicesAiPct{100};
     std::atomic<bool> hapNoMusic{true};       // haptica_sin_musica: con la IA propia, vibrar solo con los efectos        // voces_ia_volumen: 0 = solo efectos (sin la IA de voces)
+    std::atomic<int> effectsAiFromHz{0};      // efectos_ia_desde: por el parlante, efectos solo desde estos Hz
     std::atomic<int> effectsAiPct{60};        // efectos_ia: volumen de los golpes junto a las voces (0 = no)
     std::atomic<bool> aiFeeding{false};       // la IA está mandando sonido al parlante
     std::atomic<unsigned> aiShort{0};         // veces que al parlante le faltó sonido de la IA
@@ -2280,6 +2283,7 @@ static int cmdVirtual(const Options& opt) {
         voicesAiOn = profiles.voicesAi;
         voicesAiDb = profiles.voicesAiDb;
         effectsAiPct = profiles.effectsAiPct;
+        effectsAiFromHz = profiles.effectsAiFromHz;
         voicesAiPct = profiles.voicesAiPct;
         hapNoMusic = profiles.hapticsNoMusic;
         fastSim = profiles.fastHaptics;
@@ -2433,6 +2437,7 @@ static int cmdVirtual(const Options& opt) {
             LARGE_INTEGER s0, s1;
             QueryPerformanceCounter(&s0);
             sepStream.setMix(float(voicesAiPct.load()) / 100.0f, float(effectsAiPct.load()) / 100.0f);
+            sepStream.setEffectsFrom(effectsAiFromHz.load());
             aiEff.clear();
             aiHap.clear();
             sepStream.process(aiMono.data(), n, aiEff, hapClean ? &aiHap : nullptr);

@@ -417,6 +417,21 @@ public:
     // Volumen de la voz y de los efectos (0..2); la música nunca pasa
     void setMix(float voice, float effects) { wv_ = voice, we_ = effects; }
 
+    // Efectos por el parlante solo desde 'hz' hacia arriba (0 = todos): los graves quedan para la
+    // vibración. Corte suave de una octava (de hz/2 a hz). No toca la vibración ni las voces.
+    void setEffectsFrom(int hz) {
+        if (hz == effFromHz_) return;
+        effFromHz_ = hz;
+        effW_.assign(kBins, 1.0f);
+        if (hz <= 0) return;
+        const float hi = float(hz), lo = 0.5f * hi;
+        for (int k = 0; k < kBins; ++k) {
+            const float f = float(k) * 24000.0f / float(kN);
+            if (f <= lo) effW_[k] = 0.0f;
+            else if (f < hi) { const float t = std::sin(1.5707963f * (f - lo) / (hi - lo)); effW_[k] = t * t; }
+        }
+    }
+
     // Mono 48 kHz -> agrega n muestras a 'out' (lo mismo, ~22 ms después, sin la música).
     // Si se pasa 'hap', agrega ahí solo los efectos (sin voz ni música): para la vibración.
     void process(const float* x, size_t n, std::vector<float>& out, std::vector<float>* hap = nullptr) {
@@ -478,7 +493,7 @@ private:
         if (model_.loaded()) model_.step(feat_.data(), masks_.data());
         if (hapOn_) specH_ = spec_;
         for (int k = 0; k < kBins; ++k) {
-            const float m = model_.loaded() ? std::min(1.0f, wv_ * masks_[k] + we_ * masks_[2 * kBins + k]) : 0.0f;
+            const float m = model_.loaded() ? std::min(1.0f, wv_ * masks_[k] + we_ * effW_[k] * masks_[2 * kBins + k]) : 0.0f;
             spec_[k] *= m;
             if (k > 0 && k < kN / 2) spec_[kN - k] = std::conj(spec_[k]);
             if (hapOn_) {   // vibración: solo los efectos
@@ -518,6 +533,8 @@ private:
 
     Ds5SepModel model_;
     std::vector<float> win_, in_, ola_, olaH_, feat_, masks_, fir_, dHist_, uHist_, uHistH_;
+    std::vector<float> effW_ = std::vector<float>(kBins, 1.0f);
+    int effFromHz_ = 0;
     std::vector<std::complex<float>> spec_, specH_, tw_;
     size_t fill_ = kN - kHop, outPos_ = 0, dPos_ = 0, uPos_ = 0, uPosH_ = 0;
     bool hapOn_ = false;

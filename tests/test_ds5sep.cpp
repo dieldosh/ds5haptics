@@ -212,6 +212,33 @@ int main() {
             CHECK(gain < 0.001, "máscara 0: silencio (%.5f)", gain);
         }
     }
+    // efectos_ia_desde: por el parlante solo los efectos agudos; la vibración sigue entera
+    {
+        writeModel(randomModel(30.0f), path);
+        ds5::Ds5SepStream s;
+        CHECK(s.model().load(path), "carga (%s)", s.model().error().c_str());
+        s.setMix(0.0f, 1.0f);
+        s.setEffectsFrom(6000);
+        const size_t n = 48000;
+        std::vector<float> x(n), y, hap;
+        for (size_t i = 0; i < n; ++i) x[i] = 0.2f * std::sin(2.0f * 3.14159265f * 300.0f * float(i) / 48000.0f);   // grave: 300 Hz
+        s.process(x.data(), n, y, &hap);
+        double ey = 0, eh = 0, ex = 0;
+        for (size_t i = 24000; i < 44000; ++i) ey += double(y[i]) * y[i], eh += double(hap[i]) * hap[i], ex += double(x[i]) * x[i];
+        CHECK(std::sqrt(ey / ex) < 0.01, "efectos desde 6 kHz: los graves no salen por el parlante (%.3f)", std::sqrt(ey / ex));
+        CHECK(std::sqrt(eh / ex) > 0.9, "efectos desde 6 kHz: la vibración sigue entera (%.3f)", std::sqrt(eh / ex));
+        // Agudos sí pasan
+        std::vector<float> xh(n), yh;
+        ds5::Ds5SepStream s2;
+        s2.model().load(path);
+        s2.setMix(0.0f, 1.0f);
+        s2.setEffectsFrom(6000);
+        for (size_t i = 0; i < n; ++i) xh[i] = 0.2f * std::sin(2.0f * 3.14159265f * 9000.0f * float(i) / 48000.0f);
+        s2.process(xh.data(), n, yh);
+        double eyh = 0, exh = 0;
+        for (size_t i = 24000; i < 44000; ++i) eyh += double(yh[i]) * yh[i], exh += double(xh[i]) * xh[i];
+        CHECK(std::sqrt(eyh / exh) > 0.8, "efectos desde 6 kHz: un tono de 9 kHz pasa (%.3f)", std::sqrt(eyh / exh));
+    }
     std::remove(path);
     if (fails) { std::printf("%d prueba(s) fallaron\n", fails); return 1; }
     std::printf("OK: IA propia (cuadro a cuadro, archivo y camino de sonido) correcta\n");
