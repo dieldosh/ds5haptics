@@ -1301,7 +1301,14 @@ static std::string ensureHiddenInHidHide(const std::wstring& instanceId) {
     // HidHideCLI puede escapar las barras en JSON: comparar también con barras dobles
     std::string wantEsc;
     for (char ch : want) { wantEsc += ch; if (ch == '\\') wantEsc += '\\'; }
-    if (hay.find(want) != std::string::npos || hay.find(wantEsc) != std::string::npos) return tr("ya estaba oculto", "already hidden");
+    if (hay.find(want) != std::string::npos || hay.find(wantEsc) != std::string::npos) {
+        // Estar en la lista no alcanza: si el ocultamiento general ("Enable device hiding") está
+        // apagado, HidHide no oculta nada y el juego ve dos mandos. Se enciende siempre.
+        std::string outOn;
+        if (runProgram(cli, L"--cloak-on", outOn, 10000) == 0) return tr("ya estaba oculto (ocultamiento activado)", "already hidden (hiding enabled)");
+        return tr("está en la lista, pero NO se pudo activar el ocultamiento (¿ventana de HidHide abierta?)",
+                  "is in the list, but hiding could NOT be enabled (is the HidHide window open?)");
+    }
     std::string out2;
     int rc = runProgram(cli, L"--dev-hide \"" + instanceId + L"\" --cloak-on", out2, 10000);
     return rc == 0 ? tr("NO estaba oculto: se ocultó ahora (", "was NOT hidden: hidden now (") + narrow(instanceId) + ")"
