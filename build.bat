@@ -63,7 +63,7 @@ where g++ >nul 2>nul
 if errorlevel 1 goto :nocompiler
 echo Compilador: MinGW g++
 echo.
-g++ -std=c++17 -O2 -static -municode -Isrc src\main_windows.cpp -o ds5haptics.exe -lhid -lsetupapi -lwinmm -lole32 -lws2_32 -luser32 -ladvapi32 -lpsapi -lshell32 -lgdi32
+g++ -std=c++17 -O2 -static -municode -Isrc src\main_windows.cpp -o ds5haptics.exe -lhid -lsetupapi -lcfgmgr32 -lwinmm -lole32 -lws2_32 -luser32 -ladvapi32 -lpsapi -lshell32 -lgdi32
 if errorlevel 1 goto :fail
 goto :ok
 

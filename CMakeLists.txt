@@ -11,7 +11,7 @@ set(DS5_VERSION "dev" CACHE STRING "Versión que muestra el programa (ej. v1.0.0
 if(WIN32)
   add_executable(ds5haptics src/main_windows.cpp)
   target_include_directories(ds5haptics PRIVATE src)
-  target_link_libraries(ds5haptics PRIVATE hid setupapi winmm ole32 ws2_32 user32 advapi32 psapi shell32 gdi32)
+  target_link_libraries(ds5haptics PRIVATE hid setupapi cfgmgr32 winmm ole32 ws2_32 user32 advapi32 psapi shell32 gdi32)
   target_compile_definitions(ds5haptics PRIVATE DS5_VERSION="${DS5_VERSION}")
   if(MSVC)
     target_compile_options(ds5haptics PRIVATE /utf-8 /W4)

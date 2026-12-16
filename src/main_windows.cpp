@@ -31,6 +31,7 @@
 #endif
 #include <psapi.h>
 #include <setupapi.h>
+#include <cfgmgr32.h>
 extern "C" {
 #include <hidsdi.h>
 #include <hidpi.h>
@@ -97,6 +98,7 @@ using ds5::tra;
 #ifdef _MSC_VER
 #pragma comment(lib, "hid.lib")
 #pragma comment(lib, "setupapi.lib")
+#pragma comment(lib, "cfgmgr32.lib")
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "advapi32.lib")
@@ -147,7 +149,34 @@ static bool isDualSense(USHORT vid, USHORT pid) {
     return vid == 0x054C && (pid == 0x0CE6 || pid == 0x0DF2);  // DualSense / DualSense Edge
 }
 
-static std::vector<DeviceInfo> enumerateDualSense() {
+// ¿Es el DualSense virtual de ds5haptics? usbip-win2 lo cuelga de un concentrador USB "de
+// software" (ROOT\USB\0000), mientras que un mando real cuelga de un controlador USB de la placa
+// (PCI\...). Hay que reconocerlo: si ds5haptics lo tomara por el mando real, se hablaría a sí
+// mismo (luces apagadas, sin controles) y lo ocultaría con HidHide (el juego no ve ningún mando).
+static bool isOwnVirtualDevice(DEVINST inst) {
+    DEVINST cur = inst;
+    for (int depth = 0; depth < 12; ++depth) {
+        wchar_t id[MAX_DEVICE_ID_LEN] = {};
+        if (CM_Get_Device_IDW(cur, id, MAX_DEVICE_ID_LEN, 0) != CR_SUCCESS) return false;
+        std::wstring up = id;
+        for (auto& c : up) c = wchar_t(std::towupper(c));
+        if (up.find(L"USBIP") != std::wstring::npos) return true;
+        DEVINST parent = 0;
+        if (CM_Get_Parent(&parent, cur, 0) != CR_SUCCESS) return false;
+        if (up.rfind(L"USB\\ROOT_HUB", 0) == 0) {
+            wchar_t pid[MAX_DEVICE_ID_LEN] = {};
+            if (CM_Get_Device_IDW(parent, pid, MAX_DEVICE_ID_LEN, 0) != CR_SUCCESS) return false;
+            std::wstring pup = pid;
+            for (auto& c : pup) c = wchar_t(std::towupper(c));
+            return pup.rfind(L"ROOT\\", 0) == 0;   // concentrador colgado de un dispositivo de software
+        }
+        cur = parent;
+    }
+    return false;
+}
+
+// virtuals = false: los mandos reales; true: solo el virtual de ds5haptics
+static std::vector<DeviceInfo> enumerateDualSense(bool virtuals = false) {
     std::vector<DeviceInfo> found;
     GUID hidGuid;
     HidD_GetHidGuid(&hidGuid);
@@ -169,6 +198,7 @@ static std::vector<DeviceInfo> enumerateDualSense() {
         wchar_t instBuf[512] = {};
         std::wstring instanceId;
         if (SetupDiGetDeviceInstanceIdW(devs, &devInfo, instBuf, 512, nullptr)) instanceId = instBuf;
+        if (isOwnVirtualDevice(devInfo.DevInst) != virtuals) continue;   // el virtual nunca es "el real"
 
         HANDLE h = CreateFileW(det->DevicePath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                nullptr, OPEN_EXISTING, 0, nullptr);
@@ -1315,6 +1345,33 @@ static std::string ensureHiddenInHidHide(const std::wstring& instanceId) {
                    : tr("NO está oculto y no se pudo ocultar (¿ventana de HidHide abierta?)", "is NOT hidden and could not be hidden (is the HidHide window open?)");
 }
 
+// Si una versión anterior ocultó por error al mando virtual (el juego no ve ningún mando), lo
+// saca de la lista de HidHide. El mando real sigue oculto.
+static void unhideOwnVirtual() {
+    std::wstring cli = findHidHideCli();
+    if (cli.empty()) return;
+    auto virt = enumerateDualSense(true);
+    if (virt.empty()) return;
+    std::string out;
+    if (runProgram(cli, L"--dev-list", out, 10000) != 0) return;
+    auto lower = [](std::string x) { for (auto& ch : x) ch = char(std::tolower((unsigned char)ch)); return x; };
+    const std::string hay = lower(out);
+    for (const auto& v : virt) {
+        if (v.instanceId.empty()) continue;
+        std::string want = lower(narrow(v.instanceId)), wantEsc;
+        for (char ch : want) { wantEsc += ch; if (ch == '\\') wantEsc += '\\'; }
+        if (hay.find(want) == std::string::npos && hay.find(wantEsc) == std::string::npos) continue;
+        std::string o2;
+        const int rc = runProgram(cli, L"--dev-unhide \"" + v.instanceId + L"\"", o2, 10000);
+        std::printf(rc == 0 ? tr("\nHidHide: el mando virtual estaba oculto por error; ya lo ven los juegos (%s).\n",
+                                 "\nHidHide: the virtual controller was hidden by mistake; games can see it now (%s).\n")
+                            : tr("\nHidHide: el mando virtual está oculto y no se pudo arreglar (¿ventana de HidHide abierta?) (%s).\n",
+                                 "\nHidHide: the virtual controller is hidden and could not be fixed (is the HidHide window open?) (%s).\n"),
+                    narrow(v.instanceId).c_str());
+        std::fflush(stdout);
+    }
+}
+
 static int cmdVirtual(const Options& opt) {
     // Una sola instancia (el puerto 3240 y el mando no se pueden compartir)
     HANDLE instance = CreateMutexW(nullptr, TRUE, kInstanceMutexName);
@@ -1725,6 +1782,15 @@ static int cmdVirtual(const Options& opt) {
         WSACleanup();
         return 1;
     }
+
+    // Cuando Windows ya enchufó el mando virtual: que no quede oculto por un error de antes
+    std::thread([] {
+        for (int waitS : {8, 50}) {
+            for (int i = 0; i < waitS * 10 && !g_stop; ++i) Sleep(100);
+            if (g_stop) return;
+            unhideOwnVirtual();
+        }
+    }).detach();
 
     // Lector del mando real por Bluetooth (se reconecta solo si el mando se va y vuelve)
     std::atomic<unsigned> inputs{0};
@@ -2201,6 +2267,17 @@ static int cmdVirtual(const Options& opt) {
     if (padMode != ds5::kModePs5)
         std::printf(tr("Mientras esto esté abierto, Windows ve el mando de compatibilidad elegido.\n"
                     "Ctrl+C para cortar.\n", "While this is open, Windows sees the selected compatibility controller.\nCtrl+C to stop.\n"));
+    else if (wired)
+        std::printf(tr("Mientras esto esté abierto, Windows ve un DualSense por cable, con parlante.\n"
+                       "Mando real por cable: sonido del parlante y háptica van directo por USB.\n"
+                       "Si Windows elige al mando como salida de audio o micrófono, ds5haptics vuelve a poner el que\n"
+                       "tenías (restaurar_audio en ds5haptics.ini).\n"
+                       "Ctrl+C para cortar.\n\n",
+                       "While this is open, Windows sees a wired DualSense, with speaker.\n"
+                       "Real controller by cable: speaker sound and haptics go straight over USB.\n"
+                       "If Windows picks the controller as the audio output or mic, ds5haptics switches back to the one\n"
+                       "you had (restore_audio in ds5haptics.ini).\n"
+                       "Ctrl+C to stop.\n\n"));
     else
     std::printf(tr("Mientras esto esté abierto, Windows ve un DualSense por cable, con parlante.\n"
                 "El micrófono del mando NO funciona por Bluetooth: en Discord y otros programas elegí tu micrófono.\n"
